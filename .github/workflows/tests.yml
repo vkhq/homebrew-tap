@@ -1,0 +1,92 @@
+# Checks the Offlane cask on one of GitHub's Macs: Homebrew's style and
+# strict online audit, the Intel download and checksum (fetched without an
+# Intel Mac), a real install accepted by Gatekeeper as notarized, and
+# removal with --zap. Also checks that the cask's zap list is the same as
+# the one the install script in vkhq/offlane-app deletes.
+#
+# Before the first release the cask's checksums are placeholders and there
+# is nothing to download, so only the style check runs. The bump workflow
+# calls this after each commit it pushes, as its pushes start nothing.
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to test (empty = the one that started the run)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  cask:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_ANALYTICS: '1'
+      CASK: vkhq/tap/offlane
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Is there a release yet?
+        id: cask
+        run: |
+          if grep -q '"0\{64\}"' Casks/offlane.rb; then
+            echo "::notice::The cask has no release's checksums yet, so only its style is checked."
+            echo "released=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "released=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Tap this checkout
+        run: brew tap vkhq/tap "$GITHUB_WORKSPACE"
+
+      - name: Style
+        run: brew style --cask "$CASK"
+
+      - name: Audit
+        if: steps.cask.outputs.released == 'true'
+        run: brew audit --cask --strict --online "$CASK"
+
+      - name: Intel download and checksum
+        if: steps.cask.outputs.released == 'true'
+        run: brew fetch --cask --arch=intel --force "$CASK"
+
+      - name: Install
+        if: steps.cask.outputs.released == 'true'
+        run: |
+          brew install --cask "$CASK"
+          test -d /Applications/Offlane.app
+          spctl -a -vv /Applications/Offlane.app 2>&1 | tee "$RUNNER_TEMP/spctl.txt"
+          grep -q "Notarized Developer ID" "$RUNNER_TEMP/spctl.txt"
+
+      - name: Uninstall with --zap
+        if: steps.cask.outputs.released == 'true'
+        run: |
+          brew uninstall --zap --cask "$CASK"
+          if [ -e /Applications/Offlane.app ]; then
+            echo "Offlane.app is still in /Applications." >&2
+            exit 1
+          fi
+          if launchctl print "gui/$(id -u)/app.offlane.desktop.core" >/dev/null 2>&1; then
+            echo "The core's launchd job is still loaded." >&2
+            exit 1
+          fi
+
+      - name: Same zap list as the install script
+        if: steps.cask.outputs.released == 'true'
+        run: |
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/install.sh" \
+            https://raw.githubusercontent.com/vkhq/offlane-app/main/scripts/install.sh
+          sed -n "/^zap_paths() {/,/^EOF/p" "$RUNNER_TEMP/install.sh" | grep '^~/' > "$RUNNER_TEMP/script.txt"
+          sed -n '/zap trash: \[/,/\]/p' Casks/offlane.rb | sed -n 's/^ *"\(.*\)",$/\1/p' > "$RUNNER_TEMP/cask.txt"
+          diff -u "$RUNNER_TEMP/cask.txt" "$RUNNER_TEMP/script.txt"

@@ -1,0 +1,163 @@
+# Moves the Offlane cask to the newest full release of vkhq/offlane-app:
+# reads that release's latest.json, sets the cask's version and both
+# checksums with the release's own bump-cask.mts, and commits through the
+# secret-scan hook with this repository's GITHUB_TOKEN. No other secret is
+# needed. Runs every hour, and by hand (Run workflow), optionally for one
+# version: gh workflow run bump.yml -f version=1.2.3
+#
+# It does nothing when there is no full release yet, or when the cask is
+# already at it. A pre-release never reaches the cask, and the cask never
+# moves back to an older version. A push made with GITHUB_TOKEN doesn't
+# start other workflows, so after a commit this calls the tests itself.
+name: Bump
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release to move the cask to, such as 1.2.3 (empty = the newest full release)
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+# One bump at a time, so two runs never push over each other.
+concurrency:
+  group: bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: tap
+
+      - name: Which release
+        id: release
+        env:
+          WANTED: ${{ inputs.version }}
+        run: |
+          releases=https://github.com/vkhq/offlane-app/releases
+          asked="${WANTED#v}"
+          if [ -z "$asked" ]; then
+            url="$releases/latest/download/latest.json"
+          elif [[ "$asked" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            url="$releases/download/v$asked/latest.json"
+          else
+            echo "::error::$(printf '%q' "$WANTED") isn't a full release version such as 1.2.3."
+            exit 1
+          fi
+          json="$RUNNER_TEMP/latest.json"
+          status="$(curl -sSL --proto '=https' --tlsv1.2 --max-filesize 1048576 \
+            -o "$json" -w '%{http_code}' "$url")"
+          if [ "$status" = 404 ]; then
+            echo "::notice::There is no ${asked:+v$asked }release with a latest.json yet, so the cask stays as it is."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$status" != 200 ]; then
+            echo "::error::Reading $url answered $status."
+            exit 1
+          fi
+          version="$(jq -r '.version | strings' "$json")"
+          # Checked here before it names a tag below; bump-cask.mts checks
+          # the whole file again.
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The release's latest.json names $(printf '%q' "$version"), not a full release version."
+            exit 1
+          fi
+          if [ -n "$asked" ] && [ "$version" != "$asked" ]; then
+            echo "::error::v$asked's latest.json says it is $version."
+            exit 1
+          fi
+          current="$(sed -n 's/^ *version "\(.*\)"$/\1/p' tap/Casks/offlane.rb)"
+          # The cask before the first release has its version but no real
+          # checksums yet, so it is only "already there" once they are set.
+          if [ "$version" = "$current" ] && ! grep -q '"0\{64\}"' tap/Casks/offlane.rb; then
+            echo "::notice::The cask is already at $version."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          {
+            echo "found=true"
+            echo "version=$version"
+            echo "json=$json"
+          } >> "$GITHUB_OUTPUT"
+
+      # The script as it was at that release's tag, and nothing else.
+      - uses: actions/checkout@v7
+        if: steps.release.outputs.found == 'true'
+        with:
+          repository: vkhq/offlane-app
+          ref: refs/tags/v${{ steps.release.outputs.version }}
+          path: app
+          sparse-checkout: scripts/ci/bump-cask.mts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        if: steps.release.outputs.found == 'true'
+        with:
+          node-version: 26
+
+      - name: Move the cask
+        if: steps.release.outputs.found == 'true'
+        env:
+          JSON: ${{ steps.release.outputs.json }}
+        run: node app/scripts/ci/bump-cask.mts tap/Casks/offlane.rb --latest-json "$JSON"
+
+      - name: gitleaks, for the pre-commit hook the commit below runs
+        if: steps.release.outputs.found == 'true'
+        env:
+          GITLEAKS_VERSION: 8.30.1
+        run: |
+          case "$(uname -s)-$(uname -m)" in
+            Darwin-arm64) build=darwin_arm64 ;;
+            Darwin-x86_64) build=darwin_x64 ;;
+            Linux-x86_64) build=linux_x64 ;;
+            Linux-aarch64) build=linux_arm64 ;;
+          esac
+          file="gitleaks_${GITLEAKS_VERSION}_${build}.tar.gz"
+          base="https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION"
+          mkdir -p "$RUNNER_TEMP/gitleaks" && cd "$RUNNER_TEMP/gitleaks" || exit 1
+          curl -fsSLO "$base/$file"
+          curl -fsSLO "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          grep " $file\$" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" | shasum -a 256 -c -
+          tar -xzf "$file" gitleaks
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+
+      - name: Commit and push
+        id: commit
+        if: steps.release.outputs.found == 'true'
+        working-directory: tap
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          if git diff --quiet; then
+            echo "The cask didn't change, so there is nothing to commit."
+            exit 0
+          fi
+          git config core.hooksPath .githooks
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/offlane.rb
+          git commit -m "offlane $VERSION"
+          git push origin HEAD
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  # The tests on the commit just pushed, which its push didn't start.
+  tests:
+    needs: bump
+    if: needs.bump.outputs.commit != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+    with:
+      ref: ${{ needs.bump.outputs.commit }}
