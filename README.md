@@ -7,8 +7,14 @@ newer.
 Install it:
 
 ```sh
-brew install --cask vkhq/tap/offlane
+brew tap vkhq/tap
+brew trust --cask vkhq/tap/offlane
+brew install --cask offlane
 ```
+
+Homebrew asks you to trust a cask that comes from a tap other than its own
+before it loads it. `brew trust --cask` trusts this one cask only; `brew untrust
+--cask vkhq/tap/offlane` takes that back.
 
 Upgrade it with `brew upgrade --cask offlane`. Remove it with
 `brew uninstall --cask offlane`, or with `brew uninstall --zap --cask offlane`

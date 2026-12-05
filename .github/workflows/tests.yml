@@ -48,7 +48,11 @@ jobs:
           fi
 
       - name: Tap this checkout
-        run: brew tap vkhq/tap "$GITHUB_WORKSPACE"
+        # Homebrew loads a cask from a tap other than its own only once it is
+        # trusted, as each person installing it has to do too.
+        run: |
+          brew tap vkhq/tap "$GITHUB_WORKSPACE"
+          brew trust --cask "$CASK"
 
       - name: Style
         run: brew style --cask "$CASK"
