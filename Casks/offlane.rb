@@ -3,7 +3,7 @@ cask "offlane" do
 
   version "1.0.0"
   sha256 arm:   "0000000000000000000000000000000000000000000000000000000000000000",
-         intel: "0000000000000000000000000000000000000000000000000000000000000000"
+         intel: "0000000000000000000000000000000000000000000000000000000000000001"
 
   url "https://github.com/vkhq/offlane-app/releases/download/v#{version}/Offlane-#{version}-mac-#{arch}.zip"
   name "Offlane"
@@ -15,7 +15,7 @@ cask "offlane" do
     strategy :github_latest
   end
 
-  depends_on macos: ">= :ventura"
+  depends_on macos: :ventura
 
   app "Offlane.app"
 
