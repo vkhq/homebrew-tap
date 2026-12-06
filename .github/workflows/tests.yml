@@ -30,6 +30,9 @@ jobs:
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_ANALYTICS: '1'
+      # The online audit asks GitHub's API about the release; without a
+      # token the runners' shared addresses run out of requests.
+      HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
       CASK: vkhq/tap/offlane
     steps:
       - uses: actions/checkout@v7
