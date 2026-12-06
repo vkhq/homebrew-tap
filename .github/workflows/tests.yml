@@ -1,8 +1,11 @@
-# Checks the Offlane cask on one of GitHub's Macs: Homebrew's style and
-# strict online audit, the Intel download and checksum (fetched without an
-# Intel Mac), a real install accepted by Gatekeeper as notarized, and
-# removal with --zap. Also checks that the cask's zap list is the same as
-# the one the install script in vkhq/offlane-app deletes.
+# Checks the Offlane cask on GitHub's Macs, one with Apple silicon and one
+# with an Intel processor, with the same steps on each: Homebrew's style
+# and strict online audit, the Intel download and checksum, a real install
+# accepted by Gatekeeper as notarized and built for that Mac's processor,
+# the launcher's connection to the core (the one a new install uses, then
+# the native one), and removal with --zap. Also checks that the cask's zap
+# list is the same as the one the install script in vkhq/offlane-app
+# deletes.
 #
 # Before the first release the cask's checksums are placeholders and there
 # is nothing to download, so only the style check runs. The bump workflow
@@ -25,7 +28,12 @@ permissions:
 
 jobs:
   cask:
-    runs-on: macos-latest
+    strategy:
+      # Each Mac's result is wanted, whatever the other's.
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -75,6 +83,40 @@ jobs:
           test -d /Applications/Offlane.app
           spctl -a -vv /Applications/Offlane.app 2>&1 | tee "$RUNNER_TEMP/spctl.txt"
           grep -q "Notarized Developer ID" "$RUNNER_TEMP/spctl.txt"
+
+      # The app's own program must be built for this Mac's processor
+      # alone, so an Intel Mac got the x64 build.
+      - name: The build for this processor
+        if: steps.cask.outputs.released == 'true'
+        run: |
+          case "$(uname -m)" in
+            arm64) want=arm64 ;;
+            *) want=x86_64 ;;
+          esac
+          archs="$(lipo -archs /Applications/Offlane.app/Contents/MacOS/Offlane)"
+          echo "This Mac: $(uname -m). Offlane's program: $archs."
+          [ "$archs" = "$want" ]
+
+      # The same check the app's own install test runs, fetched from the
+      # app's repository as the install script is below. It opens Offlane
+      # and waits for the launcher to be connected to the core, and to stay
+      # so: first the launcher a new install uses, then the native one.
+      #
+      # Homebrew marks what it downloads as quarantined, so the first open
+      # asks "Are you sure you want to open it?", which nobody is here to
+      # answer, and Offlane would never start. Gatekeeper's verdict was
+      # checked in the Install step; the mark is taken off for this check.
+      - name: The launcher connects
+        if: steps.cask.outputs.released == 'true'
+        run: |
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/check-launcher.sh" \
+            https://raw.githubusercontent.com/vkhq/offlane-app/main/scripts/ci/check-launcher.sh
+          xattr -dr com.apple.quarantine /Applications/Offlane.app 2>/dev/null || true
+          bash "$RUNNER_TEMP/check-launcher.sh" default /Applications/Offlane.app
+
+      - name: The native launcher connects
+        if: steps.cask.outputs.released == 'true'
+        run: bash "$RUNNER_TEMP/check-launcher.sh" native /Applications/Offlane.app
 
       - name: Uninstall with --zap
         if: steps.cask.outputs.released == 'true'
