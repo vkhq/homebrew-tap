@@ -20,9 +20,10 @@ Upgrade it with `brew upgrade --cask offlane`. Remove it with
 `brew uninstall --cask offlane`, or with `brew uninstall --zap --cask offlane`
 to delete its data and settings too.
 
-The cask follows each full release of Offlane within an hour: a workflow here
-reads the newest release every hour and commits its version and checksums.
-Pre-releases are left out.
+The cask follows each full release of Offlane within minutes: Offlane's
+release starts the Bump workflow here, which reads the release and commits
+its version and checksums. Bump also runs every hour, in case a release
+couldn't start it. Pre-releases are left out.
 
 To commit here by hand, run this once after cloning, so each commit is checked
 for secrets with [gitleaks](https://github.com/gitleaks/gitleaks):
