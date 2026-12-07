@@ -106,17 +106,41 @@ jobs:
       # asks "Are you sure you want to open it?", which nobody is here to
       # answer, and Offlane would never start. Gatekeeper's verdict was
       # checked in the Install step; the mark is taken off for this check.
-      - name: The launcher connects
+      # The same two scripts the install test in vkhq/offlane-app uses.
+      - name: Fetch the launcher's checks
         if: steps.cask.outputs.released == 'true'
         run: |
-          curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/check-launcher.sh" \
-            https://raw.githubusercontent.com/vkhq/offlane-app/main/scripts/ci/check-launcher.sh
+          for script in check-launcher.sh prepare-keychain.sh; do
+            curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/$script" \
+              "https://raw.githubusercontent.com/vkhq/offlane-app/main/scripts/ci/$script"
+          done
+
+      # Offlane keeps the secrets its app and launcher prove themselves
+      # with in this account's default keychain. This prints how that is
+      # before Offlane is opened, and makes one only if this Mac has none
+      # unlocked: one that works is left as it is.
+      - name: The Keychain before Offlane is opened
+        if: steps.cask.outputs.released == 'true'
+        run: bash "$RUNNER_TEMP/prepare-keychain.sh" prepare
+
+      - name: The launcher connects
+        id: launcher
+        if: steps.cask.outputs.released == 'true'
+        run: |
           xattr -dr com.apple.quarantine /Applications/Offlane.app 2>/dev/null || true
           bash "$RUNNER_TEMP/check-launcher.sh" default /Applications/Offlane.app
 
       - name: The native launcher connects
+        id: native
         if: steps.cask.outputs.released == 'true'
         run: bash "$RUNNER_TEMP/check-launcher.sh" native /Applications/Offlane.app
+
+      # Only the items' attributes: their secrets are never asked for.
+      - name: The Keychain after a launcher didn't connect
+        if: failure() && (steps.launcher.outcome == 'failure' || steps.native.outcome == 'failure')
+        run: |
+          bash "$RUNNER_TEMP/prepare-keychain.sh" state
+          bash "$RUNNER_TEMP/prepare-keychain.sh" items
 
       - name: Uninstall with --zap
         if: steps.cask.outputs.released == 'true'
