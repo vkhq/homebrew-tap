@@ -102,10 +102,6 @@ jobs:
       # and waits for the launcher to be connected to the core, and to stay
       # so: first the launcher a new install uses, then the native one.
       #
-      # Homebrew marks what it downloads as quarantined, so the first open
-      # asks "Are you sure you want to open it?", which nobody is here to
-      # answer, and Offlane would never start. Gatekeeper's verdict was
-      # checked in the Install step; the mark is taken off for this check.
       # The same two scripts the install test in vkhq/offlane-app uses.
       - name: Fetch the launcher's checks
         if: steps.cask.outputs.released == 'true'
@@ -123,6 +119,10 @@ jobs:
         if: steps.cask.outputs.released == 'true'
         run: bash "$RUNNER_TEMP/prepare-keychain.sh" prepare
 
+      # Homebrew marks what it downloads as quarantined, so the first open
+      # asks "Are you sure you want to open it?", which nobody is here to
+      # answer, and Offlane would never start. Gatekeeper's verdict was
+      # checked in the Install step; the mark is taken off for this check.
       - name: The launcher connects
         id: launcher
         if: steps.cask.outputs.released == 'true'
