@@ -1,11 +1,10 @@
-# Checks the Offlane cask on GitHub's Macs, one with Apple silicon and one
-# with an Intel processor, with the same steps on each: Homebrew's style
-# and strict online audit, the Intel download and checksum, a real install
-# accepted by Gatekeeper as notarized and built for that Mac's processor,
-# the launcher's connection to the core (the one a new install uses, then
-# the native one), and removal with --zap. Also checks that the cask's zap
-# list is the same as the one the install script in vkhq/offlane-app
-# deletes.
+# Checks the Offlane cask on one of GitHub's Macs with Apple silicon, the
+# only kind Offlane is built for: Homebrew's style and strict online audit,
+# a real install accepted by Gatekeeper as notarized and built for Apple
+# silicon, the launcher's connection to the core (the one a new install
+# uses, then the native one), and removal with --zap. Also checks that the
+# cask's zap list is the same as the one the install script in
+# vkhq/offlane-app deletes.
 #
 # Before the first release the cask's checksums are placeholders and there
 # is nothing to download, so only the style check runs. The bump workflow
@@ -28,12 +27,7 @@ permissions:
 
 jobs:
   cask:
-    strategy:
-      # Each Mac's result is wanted, whatever the other's.
-      fail-fast: false
-      matrix:
-        os: [macos-latest, macos-15-intel]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-latest
     timeout-minutes: 30
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -72,10 +66,6 @@ jobs:
         if: steps.cask.outputs.released == 'true'
         run: brew audit --cask --strict --online "$CASK"
 
-      - name: Intel download and checksum
-        if: steps.cask.outputs.released == 'true'
-        run: brew fetch --cask --arch=intel --force "$CASK"
-
       - name: Install
         if: steps.cask.outputs.released == 'true'
         run: |
@@ -84,18 +74,13 @@ jobs:
           spctl -a -vv /Applications/Offlane.app 2>&1 | tee "$RUNNER_TEMP/spctl.txt"
           grep -q "Notarized Developer ID" "$RUNNER_TEMP/spctl.txt"
 
-      # The app's own program must be built for this Mac's processor
-      # alone, so an Intel Mac got the x64 build.
-      - name: The build for this processor
+      # The app's own program must be built for Apple silicon alone.
+      - name: The build is for Apple silicon
         if: steps.cask.outputs.released == 'true'
         run: |
-          case "$(uname -m)" in
-            arm64) want=arm64 ;;
-            *) want=x86_64 ;;
-          esac
           archs="$(lipo -archs /Applications/Offlane.app/Contents/MacOS/Offlane)"
           echo "This Mac: $(uname -m). Offlane's program: $archs."
-          [ "$archs" = "$want" ]
+          [ "$archs" = arm64 ]
 
       # The same check the app's own install test runs, fetched from the
       # app's repository as the install script is below. It opens Offlane

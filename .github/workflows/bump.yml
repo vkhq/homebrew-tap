@@ -1,6 +1,6 @@
 # Moves the Offlane cask to the newest full release of vkhq/offlane-app:
-# reads that release's latest.json, sets the cask's version and both
-# checksums with the release's own bump-cask.mts, and commits through the
+# reads that release's latest.json, sets the cask's version and its
+# checksum with the release's own bump-cask.mts, and commits through the
 # secret-scan hook with this repository's GITHUB_TOKEN. No other secret is
 # needed. Runs every hour, and by hand (Run workflow), optionally for one
 # version: gh workflow run bump.yml -f version=1.2.3
@@ -9,6 +9,11 @@
 # already at it. A pre-release never reaches the cask, and the cask never
 # moves back to an older version. A push made with GITHUB_TOKEN doesn't
 # start other workflows, so after a commit this calls the tests itself.
+#
+# Offlane is built for Apple silicon only, so the cask has one checksum.
+# Releases up to 1.0.1 had an Intel build too, and their bump-cask.mts
+# writes a checksum for each; a run asked to move the cask to one of those
+# stops and says so, changing nothing.
 name: Bump
 
 on:
@@ -107,6 +112,25 @@ jobs:
         with:
           node-version: 26
 
+      # The script at the tag of a release that had an Intel build too looks
+      # for a cask with two checksums, `arm:` and `intel:`, which this one
+      # no longer has. It is told by the `intel:` it names, and refused
+      # here with the reason, before it is run on the cask.
+      - name: The release's script writes a one-checksum cask
+        if: steps.release.outputs.found == 'true'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          script=app/scripts/ci/bump-cask.mts
+          if [ ! -f "$script" ]; then
+            echo "::error::Offlane $VERSION's tag has no scripts/ci/bump-cask.mts, so the cask can't be moved to it."
+            exit 1
+          fi
+          if grep -q 'intel:' "$script"; then
+            echo "::error::Offlane $VERSION had an Intel build too, and its bump-cask.mts writes two checksums. This cask has one, for Apple silicon, so it can't be moved to $VERSION: only to a release made for Apple silicon alone (1.0.2 or later). The cask was left as it is."
+            exit 1
+          fi
+
       - name: Move the cask
         if: steps.release.outputs.found == 'true'
         env:
@@ -120,7 +144,6 @@ jobs:
         run: |
           case "$(uname -s)-$(uname -m)" in
             Darwin-arm64) build=darwin_arm64 ;;
-            Darwin-x86_64) build=darwin_x64 ;;
             Linux-x86_64) build=linux_x64 ;;
             Linux-aarch64) build=linux_arm64 ;;
           esac

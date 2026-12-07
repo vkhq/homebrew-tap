@@ -1,11 +1,8 @@
 cask "offlane" do
-  arch arm: "arm64", intel: "x64"
-
   version "1.0.1"
-  sha256 arm:   "0bd8eab3705310bf0dad6fbbd1369fdf0a16306d90adf8e6b8714657b3ef8dfe",
-         intel: "45deda81a4aa178212896bb792844f4a84db936cd97ed0acbfb1f9f345a50310"
+  sha256 "0bd8eab3705310bf0dad6fbbd1369fdf0a16306d90adf8e6b8714657b3ef8dfe"
 
-  url "https://github.com/vkhq/offlane-app/releases/download/v#{version}/Offlane-#{version}-mac-#{arch}.zip"
+  url "https://github.com/vkhq/offlane-app/releases/download/v#{version}/Offlane-#{version}-mac-arm64.zip"
   name "Offlane"
   desc "Offline file tools: PDF, image, video, audio and more"
   homepage "https://github.com/vkhq/offlane-app"
@@ -15,6 +12,7 @@ cask "offlane" do
     strategy :github_latest
   end
 
+  depends_on arch: :arm64
   depends_on macos: :ventura
 
   app "Offlane.app"
