@@ -17,6 +17,50 @@ cask "offlane" do
 
   app "Offlane.app"
 
+  # brew updates or removes Offlane only once it is quit: while any part of
+  # it runs, brew stops with the reason and nothing is touched. The person
+  # opens the new copy, so macOS's first-open question, if it has one, comes
+  # in front. The script is written beside the installed copy and run there.
+  uninstall_preflight_steps do
+    write_file "check-offlane-quit.sh", <<~'SH'
+      # Argument: Offlane.app's path.
+      app=$1
+      home=$(eval echo "~$(id -un)")
+      agent="gui/$(id -u)/app.offlane.desktop.core"
+
+      # This user's processes whose program is inside Offlane.app. The core
+      # started by its login job is named "Offlane" there, not by its path:
+      # launchd says which it is.
+      running() {
+        ps -x -o pid=,comm= | while read -r pid exe; do
+          case "$exe" in "$app/"*) echo "$pid" ;; esac
+        done
+        launchctl print "$agent" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\)$/\1/p' | head -n 1
+      }
+
+      pids=$(running)
+      [ -z "$pids" ] && exit 0
+
+      # While tool jobs are queued or running, the core keeps this file:
+      # {"pid": <core>, "jobs": <count>}. A pid that isn't Offlane's any more
+      # is a file left by a core that crashed.
+      busy="$home/Library/Application Support/Offlane/core-busy.json"
+      if [ -f "$busy" ]; then
+        pid=$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' "$busy")
+        jobs=$(sed -n 's/.*"jobs": *\([0-9][0-9]*\).*/\1/p' "$busy")
+        if [ -n "$pid" ] && [ "${jobs:-0}" -gt 0 ] && echo "$pids" | grep -qx "$pid"; then
+          if [ "$jobs" -eq 1 ]; then work="1 job. Let it"; else work="$jobs jobs. Let them"; fi
+          echo "Offlane is still working on $work finish, then choose Quit Offlane in its menu bar and run brew again." >&2
+          exit 1
+        fi
+      fi
+
+      echo "Offlane is running. Choose Quit Offlane in its menu bar, then run brew again." >&2
+      exit 1
+    SH
+    run "/bin/sh", args: ["{{staged_path}}/check-offlane-quit.sh", "{{appdir}}/Offlane.app"]
+  end
+
   uninstall launchctl: "app.offlane.desktop.core",
             quit:      "app.offlane.desktop"
 
@@ -31,4 +75,9 @@ cask "offlane" do
     "~/Library/Preferences/app.offlane.launcher.plist",
     "~/Library/Saved Application State/app.offlane.desktop.savedState",
   ]
+
+  caveats <<~EOS
+    brew updates or removes Offlane only once it is quit: choose Quit Offlane
+    in its menu bar first, then open Offlane again when brew has finished.
+  EOS
 end

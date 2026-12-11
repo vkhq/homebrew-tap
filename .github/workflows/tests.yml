@@ -127,6 +127,49 @@ jobs:
           bash "$RUNNER_TEMP/prepare-keychain.sh" state
           bash "$RUNNER_TEMP/prepare-keychain.sh" items
 
+      # brew updates or removes Offlane only once it is quit, and says why
+      # when it isn't: running, or (core-busy.json, kept by the core while
+      # tool jobs are queued or running) still working.
+      - name: brew waits until Offlane is quit
+        if: steps.cask.outputs.released == 'true'
+        run: |
+          core="$(launchctl print "gui/$(id -u)/app.offlane.desktop.core" 2>/dev/null \
+            | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\)$/\1/p' | head -n 1)"
+          [ -n "$core" ] || core="$(pgrep -f '/Applications/Offlane.app/Contents/MacOS/Offlane --core' | head -n 1 || true)"
+          if [ -z "$core" ]; then
+            echo "::error::No core is running after the launcher checks, so the refusals can't be tried."
+            exit 1
+          fi
+          refused() {
+            if brew uninstall --cask "$CASK" 2> "$RUNNER_TEMP/refused.txt"; then
+              echo "brew removed Offlane while it was running." >&2
+              return 1
+            fi
+            cat "$RUNNER_TEMP/refused.txt"
+            grep -q "$1" "$RUNNER_TEMP/refused.txt"
+          }
+          refused "Offlane is running. Choose Quit Offlane"
+          busy="$HOME/Library/Application Support/Offlane/core-busy.json"
+          printf '{"pid":%s,"jobs":1}' "$core" > "$busy"
+          ok=true
+          refused "Offlane is still working on 1 job" || ok=false
+          rm -f "$busy"
+          [ "$ok" = true ]
+          test -d /Applications/Offlane.app
+          kill -0 "$core"
+
+      # As Quit Offlane does: everything of Offlane ends.
+      - name: Quit Offlane
+        if: steps.cask.outputs.released == 'true'
+        run: |
+          launchctl bootout "gui/$(id -u)/app.offlane.desktop.core" 2>/dev/null || true
+          pkill -TERM -f '/Applications/Offlane.app/' || true
+          for _ in $(seq 1 50); do
+            pgrep -f '/Applications/Offlane.app/' > /dev/null || exit 0
+            sleep 0.2
+          done
+          pkill -KILL -f '/Applications/Offlane.app/' || true
+
       - name: Uninstall with --zap
         if: steps.cask.outputs.released == 'true'
         run: |
