@@ -127,6 +127,33 @@ jobs:
           bash "$RUNNER_TEMP/prepare-keychain.sh" state
           bash "$RUNNER_TEMP/prepare-keychain.sh" items
 
+      # The cask won't remove Offlane while a tool job is queued or running,
+      # which the core says in core-busy.json. A stand-in file naming the
+      # running core is enough to see brew refuse and leave Offlane as it is.
+      - name: Uninstalling waits while a tool is at work
+        if: steps.cask.outputs.released == 'true'
+        run: |
+          core="$(launchctl print "gui/$(id -u)/app.offlane.desktop.core" 2>/dev/null \
+            | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\)$/\1/p' | head -n 1)"
+          [ -n "$core" ] || core="$(pgrep -f '/Applications/Offlane.app/Contents/MacOS/Offlane --core' | head -n 1 || true)"
+          if [ -z "$core" ]; then
+            echo "::notice::No core is running, so the refusal wasn't tried."
+            exit 0
+          fi
+          busy="$HOME/Library/Application Support/Offlane/core-busy.json"
+          printf '{"pid":%s,"jobs":1}' "$core" > "$busy"
+          refused=true
+          brew uninstall --cask "$CASK" 2> "$RUNNER_TEMP/refused.txt" && refused=false
+          rm -f "$busy"
+          cat "$RUNNER_TEMP/refused.txt"
+          if [ "$refused" != true ]; then
+            echo "brew removed Offlane while it was busy." >&2
+            exit 1
+          fi
+          grep -q "Offlane is still working on 1 job" "$RUNNER_TEMP/refused.txt"
+          test -d /Applications/Offlane.app
+          kill -0 "$core"
+
       - name: Uninstall with --zap
         if: steps.cask.outputs.released == 'true'
         run: |
@@ -139,6 +166,10 @@ jobs:
             echo "The core's launchd job is still loaded." >&2
             exit 1
           fi
+          if pgrep -fl '/Applications/Offlane.app/'; then
+            echo "Something of Offlane is still running." >&2
+            exit 1
+          fi
 
       - name: Same zap list as the install script
         if: steps.cask.outputs.released == 'true'
@@ -146,5 +177,5 @@ jobs:
           curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/install.sh" \
             https://raw.githubusercontent.com/vkhq/offlane-app/main/scripts/install.sh
           sed -n "/^zap_paths() {/,/^EOF/p" "$RUNNER_TEMP/install.sh" | grep '^~/' > "$RUNNER_TEMP/script.txt"
-          sed -n '/zap trash: \[/,/\]/p' Casks/offlane.rb | sed -n 's/^ *"\(.*\)",$/\1/p' > "$RUNNER_TEMP/cask.txt"
+          sed -n '/^  zap /,/\]/p' Casks/offlane.rb | sed -n 's/^ *"\(~.*\)",$/\1/p' > "$RUNNER_TEMP/cask.txt"
           diff -u "$RUNNER_TEMP/cask.txt" "$RUNNER_TEMP/script.txt"
