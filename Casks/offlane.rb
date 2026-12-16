@@ -1,6 +1,6 @@
 cask "offlane" do
-  version "1.11.0"
-  sha256 "01c8c6415a82323a8d8a6a65cbf336b60d0d2f35e8fe177c4d4ed363c5632246"
+  version "1.12.0"
+  sha256 "39daa8012fb9d4ce2ec383e5b32d49863d2fc2acc805399a5f7242d9b33e07bd"
 
   url "https://github.com/vkhq/offlane-app/releases/download/v#{version}/Offlane-#{version}-mac-arm64.zip"
   name "Offlane"
